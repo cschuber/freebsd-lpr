@@ -6,12 +6,11 @@
 # but the library makes it much easier to modularize them.
 #
 LIB=		lpr
-NOPROFILE=	noprofile
-NOPIC=		nopic
-NOMAN=		noman
 SRCS=		common.c ctlinfo.c displayq.c net.c printcap.c request.c \
 		rmjob.c startdaemon.c
-
+NOMAN=		noman
+NOPROFILE=	noprofile
+NOPIC=		nopic
 CFLAGS+=	${CWARNFLAGS}
 
 install:

@@ -1,12 +1,9 @@
 # $FreeBSD$
 
-.PATH: ${.CURDIR}/../common_source
-
 PROG=	chkprintcap
 MAN=	chkprintcap.8
-
-CFLAGS+= -I${.CURDIR}/../common_source ${CWARNFLAGS}
-
+CFLAGS+=-I${.CURDIR}/../common_source ${CWARNFLAGS}
+.PATH:	${.CURDIR}/../common_source
 DPADD=	${LIBLPR}
 LDADD=	${LIBLPR}
 

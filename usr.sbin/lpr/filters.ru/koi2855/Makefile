@@ -1,6 +1,6 @@
 # $FreeBSD$
 
-PROG=	koi2855
-NOMAN=	#true
+PROG=koi2855
+NOMAN=	noman
 
 .include <bsd.prog.mk>

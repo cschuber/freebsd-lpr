@@ -1,13 +1,10 @@
 #	From: @(#)Makefile	8.1 (Berkeley) 6/6/93
 # $FreeBSD$
 
-.PATH: ${.CURDIR}/../common_source
-
 PROG=	pac
+CFLAGS+=-I${.CURDIR}/../common_source ${CWARNFLAGS}
 MAN=	pac.8
-
-CFLAGS+= -I${.CURDIR}/../common_source ${CWARNFLAGS}
-
+.PATH:	${.CURDIR}/../common_source
 DPADD=	${LIBLPR}
 LDADD=	${LIBLPR}
 
