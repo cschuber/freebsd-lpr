@@ -11,7 +11,7 @@ BINOWN=	root
 BINGRP=	daemon
 BINMODE= 6555
 
-CFLAGS+= -I${.CURDIR}/../common_source
+CFLAGS+= -I${.CURDIR}/../common_source ${CWARNFLAGS}
 
 DPADD=	${LIBLPR}
 LDADD=	${LIBLPR}

@@ -6,7 +6,7 @@ PROG=	chkprintcap
 MAN=	chkprintcap.8
 SRCS=	chkprintcap.c skimprintcap.c
 
-CFLAGS+= -I${.CURDIR}/../common_source
+CFLAGS+= -I${.CURDIR}/../common_source ${CWARNFLAGS}
 
 DPADD=	${LIBLPR}
 LDADD=	${LIBLPR}

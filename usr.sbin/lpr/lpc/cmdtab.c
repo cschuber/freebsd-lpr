@@ -55,8 +55,6 @@ char	downhelp[] =	"do a 'stop' followed by 'disable' and put a message in status
 char	helphelp[] =	"get help on commands";
 char	quithelp[] =	"exit lpc";
 char	restarthelp[] =	"kill (if possible) and restart a spooling daemon";
-char	setstatushelp[] = "set the status message of a queue, requires\n"
-			"\t\t\"-msg\" before the text of the new message";
 char	starthelp[] =	"enable printing and start a spooling daemon";
 char	statushelp[] =	"show status of daemon and queue";
 char	stophelp[] =	"stop a spooling daemon after current job completes and disable printing";
@@ -64,36 +62,25 @@ char	tcleanhelp[] =	"test to see what files a clean cmd would remove";
 char	topqhelp[] =	"put job at top of printer queue";
 char	uphelp[] =	"enable everything and restart spooling daemon";
 
-/* Use some abbreviations so entries won't need to wrap */
-#define PR	LPC_PRIVCMD
-#define M	LPC_MSGOPT
+#define PR	1	/* a privileged command */
 
 struct cmd cmdtab[] = {
-	{ "abort",	aborthelp,	PR,	0,		abort_q },
-	{ "clean",	cleanhelp,	PR,	clean_gi,	clean_q },
-	{ "enable",	enablehelp,	PR,	0,		enable_q },
+	{ "abort",	aborthelp,	PR,	0,		doabort },
+	{ "clean",	cleanhelp,	PR,	init_clean,	clean_q },
+	{ "enable",	enablehelp,	PR,	0,		enable },
 	{ "exit",	quithelp,	0,	quit,		0 },
-	{ "disable",	disablehelp,	PR,	0, 		disable_q },
-	{ "down",	downhelp,	PR|M,	down_gi,	down_q },
+	{ "disable",	disablehelp,	PR,	0, 		disable },
+	{ "down",	downhelp,	PR,	down,		0 },
 	{ "help",	helphelp,	0,	help,		0 },
 	{ "quit",	quithelp,	0,	quit,		0 },
-	{ "restart",	restarthelp,	0,	0,		restart_q },
-	{ "start",	starthelp,	PR,	0,		start_q },
+	{ "restart",	restarthelp,	0,	0,		restart },
+	{ "start",	starthelp,	PR,	0,		startcmd },
 	{ "status",	statushelp,	0,	0,		status },
-	{ "setstatus",	setstatushelp,	PR|M,	setstatus_gi,	setstatus_q },
-	{ "stop",	stophelp,	PR,	0,		stop_q },
-	{ "tclean",	tcleanhelp,	0,	tclean_gi,	clean_q },
+	{ "stop",	stophelp,	PR,	0,		stop },
+	{ "tclean",	tcleanhelp,	0,	init_tclean,	clean_q },
 	{ "topq",	topqhelp,	PR,	topq,		0 },
-	{ "up",		uphelp,		PR,	0,		up_q },
+	{ "up",		uphelp,		PR,	0,		up },
 	{ "?",		helphelp,	0,	help,		0 },
-	{ "xabort",	aborthelp,	PR,	0,		doabort },
-	{ "xenable",	enablehelp,	PR,	0,		enable },
-	{ "xdisable",	disablehelp,	PR,	0, 		disable },
-	{ "xdown",	downhelp,	PR,	down,		0 },
-	{ "xrestart",	restarthelp,	0,	0,		restart },
-	{ "xstart",	starthelp,	PR,	0,		startcmd },
-	{ "xstop",	stophelp,	PR,	0,		stop },
-	{ "xup",	uphelp,		PR,	0,		up },
 	{ 0, 0, 0, 0, 0},
 };
 

@@ -94,13 +94,14 @@ static const char rcsid[] =
 static dev_t	 fdev;		/* device of file pointed to by symlink */
 static ino_t	 fino;		/* inode of file pointed to by symlink */
 static FILE	*cfp;		/* control file */
-static pid_t	 of_pid;	/* process id of output filter, if any */
 static int	 child;		/* id of any filters */
 static int	 job_dfcnt;	/* count of datafiles in current user job */
 static int	 lfd;		/* lock file descriptor */
 static int	 ofd;		/* output filter file descriptor */
+static int	 ofilter;	/* id of output filter, if any */
 static int	 tfd = -1;	/* output filter temp file output */
 static int	 pfd;		/* prstatic inter file descriptor */
+static int	 pid;		/* pid of lpd process */
 static int	 prchild;	/* id of pr process */
 static char	 title[80];	/* ``pr'' title */
 static char      locale[80];    /* ``pr'' locale */
@@ -158,7 +159,6 @@ printjob(struct printer *pp)
 	struct jobqueue **queue;
 	register int i, nitems;
 	off_t pidoff;
-	pid_t printpid;
 	int errcnt, jobcount, tempfd;
 
 	jobcount = 0;
@@ -166,13 +166,12 @@ printjob(struct printer *pp)
 	(void) write(1, "", 1);	/* ack that daemon is started */
 	(void) close(2);			/* set up log file */
 	if (open(pp->log_file, O_WRONLY|O_APPEND, LOG_FILE_MODE) < 0) {
-		syslog(LOG_ERR, "%s: open(%s): %m", pp->printer,
-		    pp->log_file);
+		syslog(LOG_ERR, "%s: %m", pp->log_file);
 		(void) open(_PATH_DEVNULL, O_WRONLY);
 	}
 	setgid(getegid());
-	printpid = getpid();			/* for use with lprm */
-	setpgrp(0, printpid);
+	pid = getpid();				/* for use with lprm */
+	setpgrp(0, pid);
 
 	/*
 	 * At initial lpd startup, printjob may be called with various
@@ -190,8 +189,7 @@ printjob(struct printer *pp)
 	 * uses short form file names
 	 */
 	if (chdir(pp->spool_dir) < 0) {
-		syslog(LOG_ERR, "%s: chdir(%s): %m", pp->printer,
-		    pp->spool_dir);
+		syslog(LOG_ERR, "%s: %m", pp->spool_dir);
 		exit(1);
 	}
 	if (stat(pp->lock_file, &stb) == 0 && (stb.st_mode & LFM_PRINT_DIS))
@@ -201,25 +199,22 @@ printjob(struct printer *pp)
 	if (lfd < 0) {
 		if (errno == EWOULDBLOCK)	/* active daemon present */
 			exit(0);
-		syslog(LOG_ERR, "%s: open(%s): %m", pp->printer,
-		    pp->lock_file);
+		syslog(LOG_ERR, "%s: %s: %m", pp->printer, pp->lock_file);
 		exit(1);
 	}
 	/* turn off non-blocking mode (was turned on for lock effects only) */
 	if (fcntl(lfd, F_SETFL, 0) < 0) {
-		syslog(LOG_ERR, "%s: fcntl(%s): %m", pp->printer,
-		    pp->lock_file);
+		syslog(LOG_ERR, "%s: %s: %m", pp->printer, pp->lock_file);
 		exit(1);
 	}
 	ftruncate(lfd, 0);
 	/*
 	 * write process id for others to know
 	 */
-	sprintf(line, "%u\n", printpid);
+	sprintf(line, "%u\n", pid);
 	pidoff = i = strlen(line);
 	if (write(lfd, line, i) != i) {
-		syslog(LOG_ERR, "%s: write(%s): %m", pp->printer,
-		    pp->lock_file);
+		syslog(LOG_ERR, "%s: %s: %m", pp->printer, pp->lock_file);
 		exit(1);
 	}
 	/*
@@ -227,26 +222,26 @@ printjob(struct printer *pp)
 	 */
 	if ((nitems = getq(pp, &queue)) < 0) {
 		syslog(LOG_ERR, "%s: can't scan %s", pp->printer, 
-		    pp->spool_dir);
+		       pp->spool_dir);
 		exit(1);
 	}
 	if (nitems == 0)		/* no work to do */
 		exit(0);
 	if (stb.st_mode & LFM_RESET_QUE) { /* reset queue flag */
 		if (fchmod(lfd, stb.st_mode & ~LFM_RESET_QUE) < 0)
-			syslog(LOG_ERR, "%s: fchmod(%s): %m", pp->printer,
-			    pp->lock_file);
+			syslog(LOG_ERR, "%s: %s: %m", pp->printer,
+			       pp->lock_file);
 	}
 
 	/* create a file which will be used to hold stderr from filters */
 	if ((tempfd = mkstemp(tempstderr)) == -1) {
 		syslog(LOG_ERR, "%s: mkstemp(%s): %m", pp->printer,
-		    tempstderr);
+		       tempstderr);
 		exit(1);
 	}
 	if ((i = fchmod(tempfd, 0664)) == -1) {
 		syslog(LOG_ERR, "%s: fchmod(%s): %m", pp->printer,
-		    tempstderr);
+		       tempstderr);
 		exit(1);
 	}
 	/* lpd doesn't need it to be open, it just needs it to exist */
@@ -269,8 +264,8 @@ again:
 		(void) snprintf(line, sizeof(line), "%s\n", q->job_cfname);
 		i = strlen(line);
 		if (write(lfd, line, i) != i)
-			syslog(LOG_ERR, "%s: write(%s): %m", pp->printer,
-			    pp->lock_file);
+			syslog(LOG_ERR, "%s: %s: %m", pp->printer,
+			       pp->lock_file);
 		if (!pp->remote)
 			i = printit(pp, q->job_cfname);
 		else
@@ -289,9 +284,8 @@ again:
 					q = *qp++;
 				if (fchmod(lfd, stb.st_mode & ~LFM_RESET_QUE)
 				    < 0)
-					syslog(LOG_WARNING,
-					    "%s: fchmod(%s): %m",
-					    pp->printer, pp->lock_file);
+					syslog(LOG_WARNING, "%s: %s: %m",
+					       pp->printer, pp->lock_file);
 				break;
 			}
 		}
@@ -300,27 +294,27 @@ again:
 		else if (i == REPRINT && ++errcnt < 5) {
 			/* try reprinting the job */
 			syslog(LOG_INFO, "restarting %s", pp->printer);
-			if (of_pid > 0) {
-				kill(of_pid, SIGCONT); /* to be sure */
+			if (ofilter > 0) {
+				kill(ofilter, SIGCONT);	/* to be sure */
 				(void) close(ofd);
-				while ((i = wait(NULL)) > 0 && i != of_pid)
+				while ((i = wait(NULL)) > 0 && i != ofilter)
 					;
 				if (i < 0)
 					syslog(LOG_WARNING, "%s: after kill(of=%d), wait() returned: %m",
-					    pp->printer, of_pid);
-				of_pid = 0;
+					    pp->printer, ofilter);
+				ofilter = 0;
 			}
 			(void) close(pfd);	/* close printer */
 			if (ftruncate(lfd, pidoff) < 0)
-				syslog(LOG_WARNING, "%s: ftruncate(%s): %m", 
-				    pp->printer, pp->lock_file);
+				syslog(LOG_WARNING, "%s: %s: %m", 
+				       pp->printer, pp->lock_file);
 			openpr(pp);		/* try to reopen printer */
 			goto restart;
 		} else {
 			syslog(LOG_WARNING, "%s: job could not be %s (%s)", 
-			    pp->printer,
-			    pp->remote ? "sent to remote host" : "printed",
-			    q->job_cfname);
+			       pp->printer,
+			       pp->remote ? "sent to remote host" : "printed",
+			       q->job_cfname);
 			if (i == REPRINT) {
 				/* ensure we don't attempt this job again */
 				(void) unlink(q->job_cfname);
@@ -337,7 +331,7 @@ again:
 	 */
 	if ((nitems = getq(pp, &queue)) < 0) {
 		syslog(LOG_ERR, "%s: can't scan %s", pp->printer,
-		    pp->spool_dir);
+		       pp->spool_dir);
 		exit(1);
 	}
 	if (nitems == 0) {		/* no more work to do */
@@ -384,8 +378,8 @@ printit(struct printer *pp, char *file)
 	 * open control file; ignore if no longer there.
 	 */
 	if ((cfp = fopen(file, "r")) == NULL) {
-		syslog(LOG_INFO, "%s: fopen(%s): %m", pp->printer, file);
-		return (OK);
+		syslog(LOG_INFO, "%s: %s: %m", pp->printer, file);
+		return(OK);
 	}
 	/*
 	 * Reset troff fonts.
@@ -530,11 +524,11 @@ printit(struct printer *pp, char *file)
 					continue;
 				if (!didignorehdr) {
 					syslog(LOG_INFO, "%s: in %s :",
-					    pp->printer, file);
+					       pp->printer, file);
 					didignorehdr = 1;
 				}
 				syslog(LOG_INFO, "%s: ignoring line: '%c' %s",
-				    pp->printer, line[0], &line[1]);
+				       pp->printer, line[0], &line[1]);
 				continue;
 			}
 			i = print(pp, line[0], line+1);
@@ -545,7 +539,7 @@ printit(struct printer *pp, char *file)
 				break;
 			case REPRINT:
 				(void) fclose(cfp);
-				return (REPRINT);
+				return(REPRINT);
 			case FILTERERR:
 			case ACCESS:
 				bombed = i;
@@ -587,7 +581,7 @@ pass2:
 	 */
 	(void) fclose(cfp);
 	(void) unlink(file);
-	return (bombed == OK ? OK : ERROR);
+	return(bombed == OK ? OK : ERROR);
 }
 
 /*
@@ -608,14 +602,14 @@ print(struct printer *pp, int format, char *file)
 	int fi, fo;
 	FILE *fp;
 	char *av[15], buf[BUFSIZ];
-	pid_t wpid;
-	int p[2], retcode, stopped, wstatus, wstatus_set;
+	int pid, p[2], stopped;
+	union wait status;
 	struct stat stb;
 
 	if (lstat(file, &stb) < 0 || (fi = open(file, O_RDONLY)) < 0) {
 		syslog(LOG_INFO, "%s: unable to open %s ('%c' line)",
-		    pp->printer, file, format);
-		return (ERROR);
+		       pp->printer, file, format);
+		return(ERROR);
 	}
 	/*
 	 * Check to see if data file is a symbolic link. If so, it should
@@ -624,7 +618,7 @@ print(struct printer *pp, int format, char *file)
 	 */
 	if ((stb.st_mode & S_IFMT) == S_IFLNK && fstat(fi, &stb) == 0 &&
 	    (stb.st_dev != fdev || stb.st_ino != fino))
-		return (ACCESS);
+		return(ACCESS);
 
 	job_dfcnt++;		/* increment datafile counter for this job */
 	stopped = 0;		/* output filter is not stopped */
@@ -640,10 +634,10 @@ print(struct printer *pp, int format, char *file)
 		while ((n = read(fi, buf, BUFSIZ)) > 0)
 			if (write(ofd, buf, n) != n) {
 				(void) close(fi);
-				return (REPRINT);
+				return(REPRINT);
 			}
 		(void) close(fi);
-		return (OK);
+		return(OK);
 	}
 	switch (format) {
 	case 'p':	/* print file using 'pr' */
@@ -680,7 +674,7 @@ print(struct printer *pp, int format, char *file)
 		if (prchild < 0) {
 			prchild = 0;
 			(void) close(p[0]);
-			return (ERROR);
+			return(ERROR);
 		}
 		fi = p[0];			/* use pipe for input */
 	case 'f':	/* print plain text file */
@@ -721,7 +715,7 @@ print(struct printer *pp, int format, char *file)
 		(void) unlink(".railmag");
 		if ((fo = creat(".railmag", FILMOD)) < 0) {
 			syslog(LOG_ERR, "%s: cannot create .railmag", 
-			    pp->printer);
+			       pp->printer);
 			(void) unlink(".railmag");
 		} else {
 			for (n = 0; n < 4; n++) {
@@ -761,15 +755,15 @@ print(struct printer *pp, int format, char *file)
 	default:
 		(void) close(fi);
 		syslog(LOG_ERR, "%s: illegal format character '%c'",
-		    pp->printer, format);
-		return (ERROR);
+			pp->printer, format);
+		return(ERROR);
 	}
 	if (prog == NULL) {
 		(void) close(fi);
 		syslog(LOG_ERR,
 		   "%s: no filter found in printcap for format character '%c'",
 		   pp->printer, format);
-		return (ERROR);
+		return(ERROR);
 	}
 	if ((av[0] = strrchr(prog, '/')) != NULL)
 		av[0]++;
@@ -782,22 +776,22 @@ print(struct printer *pp, int format, char *file)
 	av[n++] = pp->acct_file;
 	av[n] = 0;
 	fo = pfd;
-	if (of_pid > 0) {		/* stop output filter */
+	if (ofilter > 0) {		/* stop output filter */
 		write(ofd, "\031\1", 2);
-		while ((wpid =
-		    wait3(&wstatus, WUNTRACED, 0)) > 0 && wpid != of_pid)
+		while ((pid =
+		    wait3((int *)&status, WUNTRACED, 0)) > 0 && pid != ofilter)
 			;
-		if (wpid < 0)
-			syslog(LOG_WARNING,
-			    "%s: after stopping 'of', wait3() returned: %m",
+		if (pid < 0)
+			syslog(LOG_WARNING, "%s: after stopping 'of', wait3() returned: %m",
 			    pp->printer);
-		else if (!WIFSTOPPED(wstatus)) {
+		else if (status.w_stopval != WSTOPPED) {
 			(void) close(fi);
-			syslog(LOG_WARNING, "%s: output filter died "
-			    "(pid=%d retcode=%d termsig=%d)",
-			    pp->printer, of_pid, WEXITSTATUS(wstatus),
-			    WTERMSIG(wstatus));
-			return (REPRINT);
+			syslog(LOG_WARNING,
+			       "%s: output filter died "
+			       "(pid=%d retcode=%d termsig=%d)",
+				pp->printer, ofilter, status.w_retcode,
+			       status.w_termsig);
+			return(REPRINT);
 		}
 		stopped++;
 	}
@@ -818,26 +812,21 @@ start:
 		exit(2);
 	}
 	(void) close(fi);
-	wstatus_set = 0;
 	if (child < 0)
-		retcode = 100;
+		status.w_retcode = 100;
 	else {
-		while ((wpid = wait(&wstatus)) > 0 && wpid != child)
+		while ((pid = wait((int *)&status)) > 0 && pid != child)
 			;
-		if (wpid < 0) {
-			retcode = 100;
-			syslog(LOG_WARNING,
-			    "%s: after execv(%s), wait() returned: %m",
+		if (pid < 0) {
+			status.w_retcode = 100;
+			syslog(LOG_WARNING, "%s: after execv(%s), wait() returned: %m",
 			    pp->printer, prog);
-		} else {
-			wstatus_set = 1;
-			retcode = WEXITSTATUS(wstatus);
 		}
 	}
 	child = 0;
 	prchild = 0;
 	if (stopped) {		/* restart output filter */
-		if (kill(of_pid, SIGCONT) < 0) {
+		if (kill(ofilter, SIGCONT) < 0) {
 			syslog(LOG_ERR, "cannot restart output filter");
 			exit(1);
 		}
@@ -851,23 +840,23 @@ start:
 		fclose(fp);
 	}
 
-	if (wstatus_set && !WIFEXITED(wstatus)) {
+	if (!WIFEXITED(status)) {
 		syslog(LOG_WARNING, "%s: filter '%c' terminated (termsig=%d)",
-		    pp->printer, format, WTERMSIG(wstatus));
-		return (ERROR);
+			pp->printer, format, status.w_termsig);
+		return(ERROR);
 	}
-	switch (retcode) {
+	switch (status.w_retcode) {
 	case 0:
 		pp->tof = 1;
-		return (OK);
+		return(OK);
 	case 1:
-		return (REPRINT);
+		return(REPRINT);
 	case 2:
-		return (ERROR);
+		return(ERROR);
 	default:
 		syslog(LOG_WARNING, "%s: filter '%c' exited (retcode=%d)",
-		    pp->printer, format, retcode);
-		return (FILTERERR);
+			pp->printer, format, status.w_retcode);
+		return(FILTERERR);
 	}
 }
 
@@ -886,7 +875,7 @@ sendit(struct printer *pp, char *file)
 	 * open control file
 	 */
 	if ((cfp = fopen(file, "r")) == NULL)
-		return (OK);
+		return(OK);
 
 	/* initialize job-specific count of datafiles processed */
 	job_dfcnt = 0;
@@ -951,7 +940,7 @@ sendit(struct printer *pp, char *file)
 				break;
 			case REPRINT:
 				(void) fclose(cfp);
-				return (REPRINT);
+				return(REPRINT);
 			case ACCESS:
 				sendmail(pp, logname, ACCESS);
 			case ERROR:
@@ -962,7 +951,7 @@ sendit(struct printer *pp, char *file)
 	}
 	if (err == OK && sendfile(pp, '\2', file, '\0', 1) > 0) {
 		(void) fclose(cfp);
-		return (REPRINT);
+		return(REPRINT);
 	}
 	/*
 	 * pass 2
@@ -976,7 +965,7 @@ sendit(struct printer *pp, char *file)
 	 */
 	(void) fclose(cfp);
 	(void) unlink(file);
-	return (err);
+	return(err);
 }
 
 /*
@@ -1139,7 +1128,7 @@ sendagain:
 				"no space on remote; waiting for queue to drain");
 		if (i == 10)
 			syslog(LOG_ALERT, "%s: can't send to %s; queue full",
-			    pp->printer, pp->remote_host);
+				pp->printer, pp->remote_host);
 		sleep(5 * 60);
 	}
 	if (i)
@@ -1222,9 +1211,9 @@ return_sfres:
 static int
 execfilter(struct printer *pp, char *f_cmd, char *f_av[], int infd, int outfd)
 {
-	pid_t fpid, wpid;
-	int errfd, retcode, wstatus;
+	int errfd, fpid, wpid;
 	FILE *errfp;
+	union wait status; /* XXX */
 	char buf[BUFSIZ], *slash;
 
 	fpid = dofork(pp, DORETURN);
@@ -1235,18 +1224,17 @@ execfilter(struct printer *pp, char *f_cmd, char *f_av[], int infd, int outfd)
 		 * the child process which reads the input stream.
 		 */
 		if (fpid < 0)
-			retcode = 100;
+			status.w_retcode = 100;
 		else {
-			while ((wpid = wait(&wstatus)) > 0 &&
+			while ((wpid = wait((int *)&status)) > 0 &&
 			    wpid != fpid)
 				;
 			if (wpid < 0) {
-				retcode = 100;
+				status.w_retcode = 100;
 				syslog(LOG_WARNING,
 				    "%s: after execv(%s), wait() returned: %m",
 				    pp->printer, f_cmd);
-			} else
-				retcode = WEXITSTATUS(wstatus);
+			}
 		}
 
 		/*
@@ -1260,7 +1248,7 @@ execfilter(struct printer *pp, char *f_cmd, char *f_av[], int infd, int outfd)
 			fclose(errfp);
 		}
 
-		return (retcode);
+		return (status.w_retcode);
 	}
 
 	/*
@@ -1310,9 +1298,9 @@ response(const struct printer *pp)
 
 	if (read(pfd, &resp, 1) != 1) {
 		syslog(LOG_INFO, "%s: lost connection", pp->printer);
-		return (-1);
+		return(-1);
 	}
-	return (resp);
+	return(resp);
 }
 
 /*
@@ -1507,8 +1495,7 @@ sendmail(struct printer *pp, char *userid, int bombed)
 static int
 dofork(const struct printer *pp, int action)
 {
-	pid_t forkpid;
-	int i, fail;
+	int i, fail, forkpid;
 	struct passwd *pwd;
 
 	forkpid = -1;
@@ -1553,7 +1540,7 @@ dofork(const struct printer *pp, int action)
 				break;
 			}
 		}
-		return (forkpid);
+		return forkpid;
 	}
 
 	/*
@@ -1572,7 +1559,7 @@ error_ret:
 	sleep(1);		/* throttle errors, as a safety measure */
 	switch (action) {
 	case DORETURN:
-		return (-1);
+		return -1;
 	default:
 		syslog(LOG_ERR, "bad action (%d) to dofork", action);
 		/* FALLTHROUGH */
@@ -1591,11 +1578,11 @@ abortpr(int signo __unused)
 
 	(void) unlink(tempstderr);
 	kill(0, SIGINT);
-	if (of_pid > 0)
-		kill(of_pid, SIGCONT);
+	if (ofilter > 0)
+		kill(ofilter, SIGCONT);
 	while (wait(NULL) > 0)
 		;
-	if (of_pid > 0 && tfd != -1)
+	if (ofilter > 0 && tfd != -1)
 		unlink(tfile);
 	exit(0);
 }
@@ -1658,7 +1645,7 @@ openpr(const struct printer *pp)
 		 * does not use these global "output filter" variables.
 		 */ 
 		ofd = -1;
-		of_pid = 0;
+		ofilter = 0;
 		return;
 	} else if (*pp->lp) {
 		if ((cp = strchr(pp->lp, '@')) != NULL)
@@ -1667,20 +1654,20 @@ openpr(const struct printer *pp)
 			opentty(pp);
 	} else {
 		syslog(LOG_ERR, "%s: no line printer device or host name",
-		    pp->printer);
+			pp->printer);
 		exit(1);
 	}
 
 	/*
 	 * Start up an output filter, if needed.
 	 */
-	if (pp->filters[LPF_OUTPUT] && !pp->filters[LPF_INPUT] && !of_pid) {
+	if (pp->filters[LPF_OUTPUT] && !pp->filters[LPF_INPUT] && !ofilter) {
 		pipe(p);
 		if (pp->remote) {
 			strcpy(tfile, TFILENAME);
 			tfd = mkstemp(tfile);
 		}
-		if ((of_pid = dofork(pp, DOABORT)) == 0) {	/* child */
+		if ((ofilter = dofork(pp, DOABORT)) == 0) {	/* child */
 			dup2(p[0], 0);		/* pipe is std in */
 			/* tfile/printer is stdout */
 			dup2(pp->remote ? tfd : pfd, 1);
@@ -1692,15 +1679,15 @@ openpr(const struct printer *pp)
 				cp++;
 			execl(pp->filters[LPF_OUTPUT], cp, width, length,
 			      (char *)0);
-			syslog(LOG_ERR, "%s: execl(%s): %m", pp->printer,
-			    pp->filters[LPF_OUTPUT]);
+			syslog(LOG_ERR, "%s: %s: %m", pp->printer, 
+			       pp->filters[LPF_OUTPUT]);
 			exit(1);
 		}
 		(void) close(p[0]);		/* close input side */
 		ofd = p[1];			/* use pipe for output */
 	} else {
 		ofd = pfd;
-		of_pid = 0;
+		ofilter = 0;
 	}
 }
 
@@ -1720,7 +1707,7 @@ opennet(const struct printer *pp)
 	port = strtoul(pp->lp, &ep, 0);
 	if (*ep != '@' || port > 65535) {
 		syslog(LOG_ERR, "%s: bad port number: %s", pp->printer,
-		    pp->lp);
+		       pp->lp);
 		exit(1);
 	}
 	ep++;
@@ -1859,21 +1846,35 @@ setty(const struct printer *pp)
 	}
 }
 
+#ifdef __STDC__
 #include <stdarg.h>
+#else
+#include <varargs.h>
+#endif
 
 static void
+#ifdef __STDC__
 pstatus(const struct printer *pp, const char *msg, ...)
+#else
+pstatus(pp, msg, va_alist)
+	const struct printer *pp;
+	char *msg;
+        va_dcl
+#endif
 {
 	int fd;
 	char *buf;
 	va_list ap;
+#ifdef __STDC__
 	va_start(ap, msg);
+#else
+	va_start(ap);
+#endif
 
 	umask(0);
 	fd = open(pp->status_file, O_WRONLY|O_CREAT|O_EXLOCK, STAT_FILE_MODE);
 	if (fd < 0) {
-		syslog(LOG_ERR, "%s: open(%s): %m", pp->printer,
-		    pp->status_file);
+		syslog(LOG_ERR, "%s: %s: %m", pp->printer, pp->status_file);
 		exit(1);
 	}
 	ftruncate(fd, 0);

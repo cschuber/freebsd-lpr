@@ -32,7 +32,7 @@
 .\"     @(#)lpc.8	8.5 (Berkeley) 4/28/95
 .\" $FreeBSD$
 .\"
-.Dd June 15, 2002
+.Dd June 20, 2001
 .Dt LPC 8
 .Os
 .Sh NAME
@@ -58,11 +58,7 @@ disable or enable a printer's spooling queue,
 rearrange the order of jobs in a spooling queue,
 .It
 find the status of printers, and their associated
-spooling queues and printer daemons,
-.It
-change the status message for printer queues (the status message
-may be seen by users as part of the output of the
-.Xr lpq 1 utility).
+spooling queues and printer daemons.
 .El
 .Pp
 Without any arguments,
@@ -112,23 +108,16 @@ This prevents new
 printer jobs from being entered into the queue by
 .Xr lpr 1 .
 .Pp
-.It Ic down Bro Cm all | Ar printer ... Brc Cm -msg Ar message ...
 .It Ic down Bro Cm all | Ar printer Brc Ar message ...
 Turn the specified printer queue off, disable printing and put
 .Ar message
 in the printer status file.
-When specifying more than one printer queue, the
-.Ic -msg
-argument is required to separate the list of printers from the text
-that will be the new status message.
 The message doesn't need to be quoted, the
 remaining arguments are treated like
 .Xr echo 1 .
-This is normally used to take a printer down, and let other users
-find out why it is down (the
+This is normally used to take a printer down and let others know why
 .Xr lpq 1
-utility will indicate that the printer is down and will print the
-status message).
+will indicate the printer is down and print the status message).
 .Pp
 .It Ic enable Brq Cm all | Ar printer
 Enable spooling on the local queue for the listed printers.
@@ -149,17 +138,6 @@ die unexpectedly, leaving jobs in the queue.
 will report that there is no daemon present when this condition occurs.
 If the user is the super-user,
 try to abort the current daemon first (i.e., kill and restart a stuck daemon).
-.Pp
-.It Ic setstatus Bro Cm all | Ar printer Brc Cm -msg Ar message ...
-Set the status message for the specified printers.
-The
-.Ic -msg
-argument is required to separate the list of printers from the text
-that will be the new status message.
-This is normally used to change the status message when the printer
-queue is no longer active after printing has been disabled, and you
-want to change what users will see in the output of the
-.Xr lpq 1 utility.
 .Pp
 .It Ic start Brq Cm all | Ar printer
 Enable printing and start a spooling daemon for the listed printers.

@@ -46,15 +46,13 @@
 .Op  job # ...\&
 .Op  user ...\&
 .Sh DESCRIPTION
-The
-.Nm
-utility examines the spooling area used by
+.Nm Lpq
+examines the spooling area used by
 .Xr lpd  8
 for printing files on the line printer, and reports the status of the
 specified jobs or all jobs associated with a user.
-The
-.Nm
-utility invoked
+.Nm Lpq
+invoked
 without any arguments reports on any jobs currently in the queue.
 .Pp
 Options:
@@ -125,9 +123,8 @@ The lock file to obtain the currently active job.
 .Xr lpc 8 ,
 .Xr lpd 8
 .Sh HISTORY
-A
-.Nm
-utility appeared in
+.Nm Lpq
+appeared in
 .Bx 3 .
 .Sh BUGS
 Due to the dynamic nature of the information in the spooling directory

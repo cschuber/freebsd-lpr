@@ -70,25 +70,15 @@ static const char rcsid[] =
 #include "extern.h"
 #include "pathnames.h"
 
-/*
- * Return values from kill_qtask().
- */
-#define KQT_LFERROR	-2
-#define KQT_KILLFAIL	-1
-#define KQT_NODAEMON	0
-#define KQT_KILLOK	1
-
 static void	 abortpr(struct printer *_pp, int _dis);
-static char	*args2line(int argc, char **argv);
 static int	 doarg(char *_job);
 static int	 doselect(struct dirent *_d);
-static int	 kill_qtask(const char *lf);
 static void	 putmsg(struct printer *_pp, int _argc, char **_argv);
 static int	 sortq(const void *_a, const void *_b);
 static void	 startpr(struct printer *_pp, int _chgenable);
 static int	 touch(struct jobqueue *_jq);
 static void	 unlinkf(char *_name);
-static void	 upstat(struct printer *_pp, const char *_msg, int _notify);
+static void	 upstat(struct printer *_pp, const char *_msg);
 static void	 wrapup_clean(int _laststatus);
 
 /*
@@ -104,38 +94,21 @@ enum	qsel_val {			/* how a given ptr was selected */
 
 static enum qsel_val generic_qselect;	/* indicates how ptr was selected */
 static int generic_initerr;		/* result of initrtn processing */
-static char *generic_cmdname;
-static char *generic_msg;		/* if a -msg was specified */
 static char *generic_nullarg;
 static void (*generic_wrapup)(int _last_status);   /* perform rtn wrap-up */
 
 void
-generic(void (*specificrtn)(struct printer *_pp), int cmdopts,
+generic(void (*specificrtn)(struct printer *_pp),
     void (*initrtn)(int _argc, char *_argv[]), int argc, char *argv[])
 {
 	int cmdstatus, more, targc;
 	struct printer myprinter, *pp;
-	char **margv, **targv;
+	char **targv;
 
 	if (argc == 1) {
-		/*
-		 * Usage needs a special case for 'down': The user must
-		 * either include `-msg', or only the first parameter
-		 * that they give will be processed as a printer name.
-		 */
-		printf("usage: %s  {all | printer ...}", argv[0]);
-		if (strcmp(argv[0], "down") == 0) {
-			printf(" -msg [<text> ...]\n");
-			printf("   or: down  {all | printer} [<text> ...]");
-		} else if (cmdopts & LPC_MSGOPT)
-			printf(" [-msg <text> ...]");
-		printf("\n");
+		printf("usage: %s {all | printer ...}\n", argv[0]);
 		return;
 	}
-
-	/* The first argument is the command name. */
-	generic_cmdname = *argv++;
-	argc--;
 
 	/*
 	 * The initialization routine for a command might set a generic
@@ -154,49 +127,28 @@ generic(void (*specificrtn)(struct printer *_pp), int cmdopts,
 	if (generic_nullarg == NULL)
 		generic_nullarg = strdup("");
 
-	/*
-	 * Some commands accept a -msg argument, which indicates that
-	 * all remaining arguments should be combined into a string.
-	 */
-	generic_msg = NULL;
-	if (cmdopts & LPC_MSGOPT) {
-		targc = argc;
-		targv = argv;
-		for (; targc > 0; targc--, targv++) {
-			if (strcmp(*targv, "-msg") == 0) {
-				argc -= targc;
-				generic_msg = args2line(targc - 1, targv + 1);
-				break;
-			}
-		}
-	}
-
 	/* call initialization routine, if there is one for this cmd */
 	if (initrtn != NULL) {
 		generic_initerr = 0;
 		(*initrtn)(argc, argv);
 		if (generic_initerr)
 			return;
-		/*
-		 * The initrtn may have null'ed out some of the parameters.
-		 * Compact the parameter list to remove those nulls, and
-		 * correct the arg-count.
-		 */
+		/* skip any initial arguments null-ified by initrtn */
 		targc = argc;
 		targv = argv;
-		margv = argv;
-		argc = 0;
-		for (; targc > 0; targc--, targv++) {
-			if (*targv != generic_nullarg) {
-				if (targv != margv)
-					*margv = *targv;
-				margv++;
-				argc++;
-			}
+		while (--targc) {
+			if (targv[1] != generic_nullarg)
+				break;
+			++targv;
+		}
+		if (targv != argv) {
+			targv[0] = argv[0];	/* copy the command-name */
+			argv = targv;
+			argc = targc + 1;
 		}
 	}
 
-	if (argc == 1 && strcmp(*argv, "all") == 0) {
+	if (argc == 2 && strcmp(argv[1], "all") == 0) {
 		generic_qselect = QSEL_ALL;
 		more = firstprinter(pp, &cmdstatus);
 		if (cmdstatus)
@@ -222,7 +174,10 @@ looperr:
 	}
 
 	generic_qselect = QSEL_BYNAME;		/* specifically-named ptrs */
-	for (; argc > 0; argc--, argv++) {
+	while (--argc) {
+		++argv;
+		if (*argv == generic_nullarg)
+			continue;
 		init_printer(pp);
 		cmdstatus = getprintcap(*argv, pp);
 		switch (cmdstatus) {
@@ -245,34 +200,7 @@ wrapup:
 	if (generic_wrapup) {
 		(*generic_wrapup)(cmdstatus);
 	}
-	if (generic_msg)
-		free(generic_msg);
-}
 
-/*
- * Convert an argv-array of character strings into a single string.
- */
-static char *
-args2line(int argc, char **argv)
-{
-	char *cp1, *cend;
-	const char *cp2;
-	char buf[1024];
-
-	if (argc <= 0)
-		return strdup("\n");
-
-	cp1 = buf;
-	cend = buf + sizeof(buf) - 1;		/* save room for '\0' */
-	while (--argc >= 0) {
-		cp2 = *argv++;
-		while ((cp1 < cend) && (*cp1++ = *cp2++))
-			;
-		cp1[-1] = ' ';
-	}
-	cp1[-1] = '\n';
-	*cp1 = '\0';
-	return strdup(buf);
 }
 
 /*
@@ -305,10 +233,7 @@ abortpr(struct printer *pp, int dis)
 				printf("\tcannot disable printing: %s\n",
 				       strerror(errno));
 			else {
-				/* ..call newer upstat() in obsolete code.. */
-				upstat(pp, "printing disabled\n", 0);
-				/* ..the new upstat() did a setuid(uid).. */
-				seteuid(euid);
+				upstat(pp, "printing disabled\n");
 				printf("\tprinting disabled\n");
 			}
 		} else if (errno == ENOENT) {
@@ -318,10 +243,7 @@ abortpr(struct printer *pp, int dis)
 				       strerror(errno));
 			else {
 				(void) close(fd);
-				/* ..call newer upstat() in obsolete code.. */
-				upstat(pp, "printing disabled\n", 0);
-				/* ..the new upstat() did a setuid(uid).. */
-				seteuid(euid);
+				upstat(pp, "printing disabled\n");
 				printf("\tprinting disabled\n");
 				printf("\tno daemon to abort\n");
 			}
@@ -356,106 +278,17 @@ out:
 }
 
 /*
- * Kill the current daemon, to stop printing of the active job.
- */
-static int
-kill_qtask(const char *lf)
-{
-	FILE *fp;
-	pid_t pid;
-	int errsav, killres, lockres, res;
-
-	seteuid(euid);
-	fp = fopen(lf, "r");
-	errsav = errno;
-	seteuid(uid);
-	res = KQT_NODAEMON;
-	if (fp == NULL) {
-		/*
-		 * If there is no lock file, then there is no daemon to
-		 * kill.  Any other error return means there is some
-		 * kind of problem with the lock file.
-		 */
-		if (errsav != ENOENT)
-			res = KQT_LFERROR;
-		goto killdone;
-	}
-
-	/* If the lock file is empty, then there is no daemon to kill */
-	if (getline(fp) == 0)
-		goto killdone;
-
-	/*
-	 * If the file can be locked without blocking, then there
-	 * no daemon to kill, or we should not try to kill it.
-	 *
-	 * XXX - not sure I understand the reasoning behind this...
-	 */
-	lockres = flock(fileno(fp), LOCK_SH|LOCK_NB);
-	(void) fclose(fp);
-	if (lockres == 0)
-		goto killdone;
-
-	pid = atoi(line);
-	if (pid < 0) {
-		/*
-		 * If we got a negative pid, then the contents of the
-		 * lock file is not valid.
-		 */
-		res = KQT_LFERROR;
-		goto killdone;
-	}
-
-	seteuid(uid);
-	killres = kill(pid, SIGTERM);
-	errsav = errno;
-	seteuid(uid);
-	if (killres == 0) {
-		res = KQT_KILLOK;
-		printf("\tdaemon (pid %d) killed\n", pid);
-	} else if (errno == ESRCH) {
-		res = KQT_NODAEMON;
-	} else {
-		res = KQT_KILLFAIL;
-		printf("\tWarning: daemon (pid %d) not killed:\n", pid);
-		printf("\t    %s\n", strerror(errsav));
-	}
-
-killdone:
-	switch (res) {
-	case KQT_LFERROR:
-		printf("\tcannot open lock file: %s\n",
-		    strerror(errsav));
-		break;
-	case KQT_NODAEMON:
-		printf("\tno daemon to abort\n");
-		break;
-	case KQT_KILLFAIL:
-	case KQT_KILLOK:
-		/* These two already printed messages to the user. */
-		break;
-	default:
-		printf("\t<internal error in kill_qtask>\n");
-		break;
-	}
-
-	return (res);
-}
-
-/*
  * Write a message into the status file.
  */
 static void
-upstat(struct printer *pp, const char *msg, int notifyuser)
+upstat(struct printer *pp, const char *msg)
 {
-	int fd;
+	register int fd;
 	char statfile[MAXPATHLEN];
 
 	status_file_name(pp, statfile, sizeof statfile);
 	umask(0);
-	seteuid(euid);
 	fd = open(statfile, O_WRONLY|O_CREAT|O_EXLOCK, STAT_FILE_MODE);
-	seteuid(uid);
 	if (fd < 0) {
 		printf("\tcannot create status file: %s\n", strerror(errno));
 		return;
@@ -466,61 +299,6 @@ upstat(struct printer *pp, const char *msg, int notifyuser)
 	else
 		(void) write(fd, msg, strlen(msg));
 	(void) close(fd);
-	if (notifyuser) {
-		if ((msg == (char *)NULL) || (strcmp(msg, "\n") == 0))
-			printf("\tstatus message is now set to nothing.\n");
-		else
-			printf("\tstatus message is now: %s", msg);
-	}
-}
-
-/*
- * kill an existing daemon and disable printing.
- */
-void
-abort_q(struct printer *pp)
-{
-	int killres, setres;
-	char lf[MAXPATHLEN];
-
-	lock_file_name(pp, lf, sizeof lf);
-	printf("%s:\n", pp->printer);
-
-	/*
-	 * Turn on the owner execute bit of the lock file to disable printing.
-	 */
-	setres = set_qstate(SQS_STOPP, lf);
-
-	/*
-	 * If set_qstate found that there already was a lock file, then
-	 * call a routine which will read that lock file and kill the
-	 * lpd-process which is listed in that lock file.  If the lock
-	 * file did not exist, then either there is no daemon running
-	 * for this queue, or there is one running but *it* could not
-	 * write a lock file (which means we can not determine the
-	 * process id of that lpd-process).
-	 */
-	switch (setres) {
-	case SQS_CHGOK:
-	case SQS_CHGFAIL:
-		/* Kill the process */
-		killres = kill_qtask(lf);
-		break;
-	case SQS_CREOK:
-	case SQS_CREFAIL:
-		printf("\tno daemon to abort\n");
-		break;
-	case SQS_STATFAIL:
-		printf("\tassuming no daemon to abort\n");
-		break;
-	default:
-		printf("\t<unexpected result (%d) from set_qstate>\n",
-		    setres);
-		break;
-	}
-
-	if (setres >= 0)
-		upstat(pp, "printing disabled\n", 0);
 }
 
 /*
@@ -692,7 +470,7 @@ have_res:
  */
 
 void
-clean_gi(int argc, char *argv[])
+init_clean(int argc, char *argv[])
 {
 
 	/* init some fields before 'clean' is called for each queue */
@@ -706,7 +484,8 @@ clean_gi(int argc, char *argv[])
 	generic_wrapup = &wrapup_clean;
 
 	/* see if there are any options specified before the ptr list */
-	for (; argc > 0; argc--, argv++) {
+	while (--argc) {
+		++argv;
 		if (**argv != '-')
 			break;
 		if (strcmp(*argv, "-d") == 0) {
@@ -723,12 +502,12 @@ clean_gi(int argc, char *argv[])
 }
 
 void
-tclean_gi(int argc, char *argv[])
+init_tclean(int argc, char *argv[])
 {
 
 	/* only difference between 'clean' and 'tclean' is one value */
 	/* (...and the fact that 'clean' is priv and 'tclean' is not) */
-	clean_gi(argc, argv);
+	init_clean(argc, argv);
 	cln_testonly = 1;
 
 	return;
@@ -971,21 +750,6 @@ enable(struct printer *pp)
 }
 
 /*
- * Enable queuing to the printer (allow lpr to add new jobs to the queue).
- */
-void
-enable_q(struct printer *pp)
-{
-	int setres;
-	char lf[MAXPATHLEN];
-
-	lock_file_name(pp, lf, sizeof lf);
-	printf("%s:\n", pp->printer);
-
-	setres = set_qstate(SQS_ENABLEQ, lf);
-}
-
-/*
  * Disable queuing.
  */
 void
@@ -1019,21 +783,6 @@ disable(struct printer *pp)
 	} else
 		printf("\tcannot stat lock file\n");
 	seteuid(uid);
-}
-
-/*
- * Disable queuing.
- */
-void
-disable_q(struct printer *pp)
-{
-	int setres;
-	char lf[MAXPATHLEN];
-
-	lock_file_name(pp, lf, sizeof lf);
-	printf("%s:\n", pp->printer);
-
-	setres = set_qstate(SQS_DISABLEQ, lf);
 }
 
 /*
@@ -1156,60 +905,6 @@ putmsg(struct printer *pp, int argc, char **argv)
 }
 
 /*
- * Disable queuing and printing and put a message into the status file
- * (reason for being down).  If the user specified `-msg', then use
- * everything after that as the message for the status file.  If the
- * user did NOT specify `-msg', then the command should take the first
- * parameter as the printer name, and all remaining parameters as the
- * message for the status file.  (This is to be compatible with the
- * original definition of 'down', which was implemented long before
- * `-msg' was around).
- */
-void
-down_gi(int argc, char *argv[])
-{
-
-	/* If `-msg' was specified, then this routine has nothing to do. */
-	if (generic_msg != NULL)
-		return;
-
-	/*
-	 * If the user only gave one parameter, then use a default msg.
-	 * (if argc == 1 at this point, then *argv == name of printer).
-	 */ 
-	if (argc == 1) {
-		generic_msg = strdup("printing disabled\n");
-		return;
-	}
-
-	/*
-	 * The user specified multiple parameters, and did not specify
-	 * `-msg'.  Build a message from all the parameters after the
-	 * first one (and nullify those parameters so generic-processing
-	 * will not process them as printer-queue names).
-	 */
-	argc--;
-	argv++;
-	generic_msg = args2line(argc, argv);
-	for (; argc > 0; argc--, argv++)
-		*argv = generic_nullarg;	/* "erase" it */
-}
-
-void
-down_q(struct printer *pp)
-{
-	int setres;
-	char lf[MAXPATHLEN];
-
-	lock_file_name(pp, lf, sizeof lf);
-	printf("%s:\n", pp->printer);
-
-	setres = set_qstate(SQS_DISABLEQ+SQS_STOPP, lf);
-	if (setres >= 0)
-		upstat(pp, generic_msg, 1);
-}
-
-/*
  * Exit lpc
  */
 void
@@ -1226,62 +921,6 @@ restart(struct printer *pp)
 {
 	abortpr(pp, 0);
 	startpr(pp, 0);
-}
-
-/*
- * Kill and restart the daemon.
- */
-void
-restart_q(struct printer *pp)
-{
-	int killres, setres, startok;
-	char lf[MAXPATHLEN];
-
-	lock_file_name(pp, lf, sizeof lf);
-	printf("%s:\n", pp->printer);
-
-	killres = kill_qtask(lf);
-
-	/*
-	 * XXX - if the kill worked, we should probably sleep for
-	 *      a second or so before trying to restart the queue.
-	 */
-
-	/* make sure the queue is set to print jobs */
-	setres = set_qstate(SQS_STARTP, lf);
-
-	seteuid(euid);
-	startok = startdaemon(pp);
-	seteuid(uid);
-	if (!startok)
-		printf("\tcouldn't restart daemon\n");
-	else
-		printf("\tdaemon restarted\n");
-}
-
-/*
- * Set the status message of each queue listed.  Requires a "-msg"
- * parameter to indicate the end of the queue list and start of msg text.
- */
-void
-setstatus_gi(int argc __unused, char *argv[] __unused)
-{
-
-	if (generic_msg == NULL) {
-		printf("You must specify '-msg' before the text of the new status message.\n");
-		generic_initerr = 1;
-	}
-}
-
-void
-setstatus_q(struct printer *pp)
-{
-	char lf[MAXPATHLEN];
-
-	lock_file_name(pp, lf, sizeof lf);
-	printf("%s:\n", pp->printer);
-
-	upstat(pp, generic_msg, 1);
 }
 
 /*
@@ -1316,30 +955,6 @@ startpr(struct printer *pp, int chgenable)
 			printf("\tprinting enabled\n");
 	}
 	if (!startdaemon(pp))
-		printf("\tcouldn't start daemon\n");
-	else
-		printf("\tdaemon started\n");
-	seteuid(uid);
-}
-
-/*
- * Enable printing on the specified printer and startup the daemon.
- */
-void
-start_q(struct printer *pp)
-{
-	int setres, startok;
-	char lf[MAXPATHLEN];
-
-	lock_file_name(pp, lf, sizeof lf);
-	printf("%s:\n", pp->printer);
-
-	setres = set_qstate(SQS_STARTP, lf);
-
-	seteuid(euid);
-	startok = startdaemon(pp);
-	seteuid(uid);
-	if (!startok)
 		printf("\tcouldn't start daemon\n");
 	else
 		printf("\tdaemon started\n");
@@ -1431,7 +1046,7 @@ stop(struct printer *pp)
 			printf("\tcannot disable printing: %s\n",
 			       strerror(errno));
 		else {
-			upstat(pp, "printing disabled\n", 0);
+			upstat(pp, "printing disabled\n");
 			printf("\tprinting disabled\n");
 		}
 	} else if (errno == ENOENT) {
@@ -1441,31 +1056,12 @@ stop(struct printer *pp)
 			       strerror(errno));
 		else {
 			(void) close(fd);
-			upstat(pp, "printing disabled\n", 0);
+			upstat(pp, "printing disabled\n");
 			printf("\tprinting disabled\n");
 		}
 	} else
 		printf("\tcannot stat lock file\n");
 	seteuid(uid);
-}
-
-/*
- * Stop the specified daemon after completing the current job and disable
- * printing.
- */
-void
-stop_q(struct printer *pp)
-{
-	int setres;
-	char lf[MAXPATHLEN];
-
-	lock_file_name(pp, lf, sizeof lf);
-	printf("%s:\n", pp->printer);
-
-	setres = set_qstate(SQS_STOPP, lf);
-
-	if (setres >= 0)
-		upstat(pp, "printing disabled\n", 0);
 }
 
 struct	jobqueue **queue;
@@ -1640,27 +1236,4 @@ void
 up(struct printer *pp)
 {
 	startpr(pp, 2);
-}
-
-/*
- * Enable both queuing & printing, and start printer (undo `down').
- */
-void
-up_q(struct printer *pp)
-{
-	int setres, startok;
-	char lf[MAXPATHLEN];
-
-	lock_file_name(pp, lf, sizeof lf);
-	printf("%s:\n", pp->printer);
-
-	setres = set_qstate(SQS_ENABLEQ+SQS_STARTP, lf);
-
-	seteuid(euid);
-	startok = startdaemon(pp);
-	seteuid(uid);
-	if (!startok)
-		printf("\tcouldn't start daemon\n");
-	else
-		printf("\tdaemon started\n");
 }
